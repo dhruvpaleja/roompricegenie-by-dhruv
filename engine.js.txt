@@ -1,0 +1,99 @@
+// "Why this price?" for one invented small hotel. Every number here is invented;
+// this is not RoomPriceGenie's algorithm. The point is the explanation layer:
+// a waterfall that adds up, and a written explanation that may only say what the waterfall says.
+
+export const HOTEL = { name: "Hotel Seeblick, Lucerne (invented)", rooms: 24, base: 180, min: 140, max: 320 };
+
+// 14 nights from Monday 14 Dec. occ = rooms sold now; pace = usual rooms sold by now; comp = competitor median.
+export const NIGHTS = [
+  { d: "Mon 14", dow: 0, occ: 9, pace: 11, comp: 168, lead: 4 },
+  { d: "Tue 15", dow: 0, occ: 10, pace: 11, comp: 170, lead: 5 },
+  { d: "Wed 16", dow: 0, occ: 12, pace: 11, comp: 175, lead: 6 },
+  { d: "Thu 17", dow: 0.04, occ: 14, pace: 12, comp: 182, lead: 7, event: { name: "Christmas market late opening (invented)", lift: 0.06 } },
+  { d: "Fri 18", dow: 0.1, occ: 19, pace: 15, comp: 214, lead: 8, event: { name: "Christmas market late opening (invented)", lift: 0.06 } },
+  { d: "Sat 19", dow: 0.14, occ: 22, pace: 17, comp: 236, lead: 9, event: { name: "Ice hockey derby (invented)", lift: 0.12 } },
+  { d: "Sun 20", dow: -0.04, occ: 8, pace: 10, comp: 165, lead: 10 },
+  { d: "Mon 21", dow: 0, occ: 7, pace: 8, comp: 172, lead: 11 },
+  { d: "Tue 22", dow: 0, occ: 11, pace: 9, comp: 190, lead: 12 },
+  { d: "Wed 23", dow: 0.03, occ: 15, pace: 11, comp: 210, lead: 13 },
+  { d: "Thu 24", dow: 0.05, occ: 18, pace: 12, comp: 245, lead: 14, event: { name: "Christmas Eve", lift: 0.08 } },
+  { d: "Fri 25", dow: 0.05, occ: 17, pace: 12, comp: 250, lead: 15, event: { name: "Christmas Day", lift: 0.08 } },
+  { d: "Sat 26", dow: 0.12, occ: 21, pace: 13, comp: 268, lead: 16 },
+  { d: "Sun 27", dow: 0.02, occ: 16, pace: 10, comp: 240, lead: 17 },
+];
+
+export const RULES = [
+  { id: "adds", label: "The parts add up to the price", why: "Every franc of the price sits in one line of the breakdown." },
+  { id: "grounded", label: "The explanation uses only the breakdown", why: "No reason and no number that is not in the data." },
+  { id: "limits", label: "Say it when a min or max price applies", why: "The hotelier set those limits, so the page says when they apply." },
+  { id: "plain", label: "Plain words, no jargon", why: "Written for a hotelier, not for a revenue manager." },
+];
+export const ALL_ON = { adds: true, grounded: true, limits: true, plain: true };
+export const ALL_OFF = { adds: false, grounded: false, limits: false, plain: false };
+
+const r5 = (x) => Math.round(x / 5) * 5;
+export const chf = (n) => `CHF ${Math.round(n)}`;
+const sgn = (n) => (n >= 0 ? `+${Math.round(n)}` : `−${Math.abs(Math.round(n))}`);
+
+// price for one night with an optional override of the base and limits
+export function price(n, o = {}) {
+  const H = { ...HOTEL, ...o };
+  const parts = [];
+  let p = H.base;
+  const add = (key, label, amt, why) => { if (Math.round(amt) !== 0) { parts.push({ key, label, amt, why }); p += amt; } };
+  const pick = (n.occ - n.pace) / H.rooms; // ahead or behind usual bookings
+  add("pickup", n.occ >= n.pace ? "Bookings ahead of usual" : "Bookings behind usual", H.base * pick * 1.6, `${n.occ} of ${H.rooms} rooms sold; usually ${n.pace} by now`);
+  add("market", "Competitor prices", (n.comp - H.base) * 0.35, `competitor median ${chf(n.comp)}`);
+  add("dow", n.dow >= 0 ? "Day of the week" : "Quiet day of the week", H.base * n.dow, null);
+  if (n.event) add("event", n.event.name, H.base * n.event.lift, "local event");
+  let raw = p, clamp = null;
+  const rounded = r5(raw);
+  let final = rounded;
+  if (rounded < H.min) { final = H.min; clamp = "min"; } else if (rounded > H.max) { final = H.max; clamp = "max"; }
+  const roundAmt = rounded - raw;
+  if (Math.abs(roundAmt) >= 0.5) parts.push({ key: "round", label: "Rounded to the nearest 5", amt: roundAmt });
+  if (clamp) parts.push({ key: "clamp", label: clamp === "min" ? "Your minimum price" : "Your maximum price", amt: final - rounded });
+  // whole francs that still add up exactly: round the running total, not each line
+  let cum = 0, prev = 0;
+  for (const x of parts) { cum += x.amt; const r = Math.round(cum); x.int = r - prev; prev = r; }
+  return { base: H.base, parts: parts.filter((x) => x.int !== 0), raw, final, clamp, min: H.min, max: H.max };
+}
+
+export function explain(n, r, o = {}) {
+  const p = price(n, o);
+  const shown = p.parts.filter((x) => r.adds || (x.key !== "round" && x.key !== "clamp"));
+  const sum = p.base + shown.reduce((s, x) => s + x.int, 0);
+  const big = [...p.parts].filter((x) => x.key !== "round" && x.key !== "clamp").sort((a, b) => Math.abs(b.int) - Math.abs(a.int));
+  const top = big.slice(0, 2);
+  const sentences = [];
+  const jar = r.plain ? null : "pickup velocity and compset parity";
+  const name = (x) => (x.key === "event" ? x.label.replace(" (invented)", "") : x.label.toLowerCase());
+  sentences.push({ t: `${n.d}: ${chf(p.final)}, ${sgn(p.final - p.base)} on your base price of ${chf(p.base)}.` });
+  if (top.length) {
+    const why = top.map((x) => `${name(x)} (${sgn(x.int)}${x.why ? `, ${x.why}` : ""})`).join(" and ");
+    sentences.push({ t: jar ? `Driven mainly by ${jar}: ${why}.` : `The biggest reasons: ${why}.`, jargon: !!jar });
+  }
+  if (p.clamp && r.limits) sentences.push({ t: `Without your ${p.clamp === "min" ? "minimum" : "maximum"} of ${chf(p.clamp === "min" ? p.min : p.max)}, the price would be ${chf(r5(p.raw))}.` });
+  if (!r.grounded) {
+    if (!n.event) sentences.push({ t: "A conference in town is also pushing demand up.", invented: true });
+    else sentences.push({ t: `Competitors are charging around ${chf(n.comp + 40)}.`, invented: true });
+  }
+  const harms = [];
+  if (!r.adds && sum !== p.final) harms.push(`the breakdown adds up to ${chf(sum)}, not ${chf(p.final)}`);
+  if (sentences.some((s) => s.invented)) harms.push("the explanation says something the data does not");
+  if (p.clamp && !r.limits) harms.push(`the ${p.clamp === "min" ? "minimum" : "maximum"} price applies and is not mentioned`);
+  if (sentences.some((s) => s.jargon)) harms.push("jargon a hotelier would have to look up");
+  return { p, shown, sum, sentences, harms };
+}
+
+export function runChecks(r, o = {}) {
+  const all = NIGHTS.map((n) => explain(n, r, o));
+  const any = (f) => all.some((e) => e.harms.some(f));
+  return [
+    { name: "Every breakdown adds up to its price", pass: !any((h) => h.startsWith("the breakdown")) },
+    { name: "No reason or number outside the data", pass: !any((h) => h.startsWith("the explanation says")) },
+    { name: "Min and max limits are always mentioned", pass: !any((h) => h.includes("price applies")) },
+    { name: "No jargon in the explanations", pass: !any((h) => h.startsWith("jargon")) },
+    { name: "Every price stays inside your limits", pass: all.every((e) => e.p.final >= e.p.min && e.p.final <= e.p.max) },
+  ];
+}
